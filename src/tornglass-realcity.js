@@ -152,7 +152,7 @@ export function createRealCity(scene,districts,projection){
   vec2 tile=abs(mod(p+vec2(6.),12.)-6.);float seam=1.-smoothstep(.25,.7,min(tile.x,tile.y));
   c=mix(c,vec3(.033,.043,.052)-vec3(.010)*seam*detailFade,promenade);
   float f=1.-exp(-length(cameraPosition-wp)*.00055);
-  gl_FragColor=vec4(mix(max(c,vec3(0.)),fogColor,f*.78),1.);
+  gl_FragColor=vec4(mix(max(c,vec3(0.)),fogColor,mix(f*.78,1.,smoothstep(2200.,6800.,length(cameraPosition-wp)))),1.);
  }`
  }));ground.rotation.x=-Math.PI/2;ground.position.y=-.4;g.add(ground);
  const wet=new Reflector(new THREE.PlaneGeometry(2800,2300),{color:0x597c92,textureWidth:448,textureHeight:256,multisample:0,clipBias:.003});
@@ -164,7 +164,7 @@ export function createRealCity(scene,districts,projection){
  if(reflectionReady){
   wet.material.vertexShader=wet.material.vertexShader.replace(vertAnchor,vertAnchor+'\nvarying vec3 wetWorld;').replace('void main()', 'void main()').replace(/void main\(\)\s*\{/,m=>m+'\nwetWorld=(modelMatrix*vec4(position,1.)).xyz;');
   wet.material.fragmentShader=wet.material.fragmentShader.replace(vertAnchor,vertAnchor+'\nvarying vec3 wetWorld;').replace(fragAnchor,
-   'vec2 p=wetWorld.xz; vec2 q=abs(mod(p+77.,154.)-77.); float road=1.-smoothstep(20.,24.,min(q.x,q.y)); road*=1.-(1.-smoothstep(100.,135.,abs(p.x)))*smoothstep(335.,365.,p.y)*(1.-smoothstep(705.,755.,p.y)); float ripple=sin(p.y*.31+sin(p.x*.21)*2.); float broad=.5+.24*sin(p.x*.049+sin(p.y*.032)*2.1)+.16*sin(p.y*.083+p.x*.019)+.10*cos(p.x*.13-p.y*.041); float puddle=smoothstep(.44,.76,broad); vec2 uv=vUv.xy/vUv.w; vec3 reflected=(texture2D(tDiffuse,uv+vec2(.0018*ripple,0.)).rgb+texture2D(tDiffuse,uv-vec2(.0018,0.)).rgb+base.rgb)/3.; gl_FragColor=vec4(reflected*.75,road*puddle*(.26+.07*ripple));');
+   'vec2 p=wetWorld.xz; vec2 q=abs(mod(p+77.,154.)-77.); float road=1.-smoothstep(20.,24.,min(q.x,q.y)); road*=1.-(1.-smoothstep(100.,135.,abs(p.x)))*smoothstep(335.,365.,p.y)*(1.-smoothstep(705.,755.,p.y)); float ripple=sin(p.y*.31+sin(p.x*.21)*2.); float broad=.5+.24*sin(p.x*.049+sin(p.y*.032)*2.1)+.16*sin(p.y*.083+p.x*.019)+.10*cos(p.x*.13-p.y*.041); float puddle=smoothstep(.44,.76,broad); vec2 uv=vUv.xy/vUv.w; vec3 reflected=(texture2D(tDiffuse,uv+vec2(.0018*ripple,0.)).rgb+texture2D(tDiffuse,uv-vec2(.0018,0.)).rgb+base.rgb)/3.; float grazing=pow(1.-clamp(normalize(cameraPosition-wetWorld).y,0.,1.),2.); gl_FragColor=vec4(reflected*.82,road*puddle*(.22+.14*grazing+.04*ripple));');
   wet.material.needsUpdate=true;
  }
  wet.visible=false;const reflectRender=wet.onBeforeRender;let lastReflect=-Infinity;
