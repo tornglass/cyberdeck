@@ -76,6 +76,11 @@ export function decorateSatellite(s,w,h){s.fill.visible=false;s.wire.visible=fal
 function instanced(g,geometry,material,items){if(!items.length)return;const mesh=new THREE.InstancedMesh(geometry,material,items.length),o=new THREE.Object3D();items.forEach((a,i)=>{o.position.set(a[0],a[1],a[2]);o.scale.set(a[3],a[4],a[5]);o.rotation.set(0,a[6]||0,0);o.updateMatrix();mesh.setMatrixAt(i,o.matrix)});g.add(mesh);return mesh}
 export function createRealCity(scene,districts,projection){
  const g=new THREE.Group();scene.add(g);
+ // One street lattice for both world-space materials and physical street furniture.
+ const blockSize=154,roadHalf=24;
+ const rail=new THREE.CatmullRomCurve3(Array.from({length:40},(_,i)=>{const a=i/40*Math.PI*2;return V(Math.cos(a)*1120,53+5*Math.sin(a*2),Math.sin(a)*960-65)}),true,'centripetal');
+ const railSamples=rail.getSpacedPoints(200);
+ const besideRail=(x,z,r)=>railSamples.some(p=>Math.hypot(p.x-x,p.z-z)<r);
  // A lightweight, generated city-light environment adds convincing metallic reflections
  // without external HDR downloads. The renderer's PMREM preprocessing is one-time.
  const ec=document.createElement('canvas');ec.width=512;ec.height=256;const ex=ec.getContext('2d');
@@ -86,14 +91,64 @@ export function createRealCity(scene,districts,projection){
  const key=new THREE.DirectionalLight(0xc4dcf6,1.60);key.position.set(-700,1000,900);scene.add(key);
  const rim=new THREE.DirectionalLight(0xc17da2,.75);rim.position.set(950,420,-1400);scene.add(rim);
  const plazaKey=new THREE.PointLight(0x6bcce6,19000,340,2);plazaKey.position.set(projection.position.x,55,projection.position.z);scene.add(plazaKey);
- const ground=new THREE.Mesh(new THREE.PlaneGeometry(16000,16000),new THREE.ShaderMaterial({uniforms:{t:{value:0},fogColor:{value:new THREE.Color(0x071522)}},vertexShader:'varying vec3 wp;void main(){wp=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}',fragmentShader:'varying vec3 wp;uniform float t;uniform vec3 fogColor;float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}void main(){vec2 p=wp.xz;vec2 q=abs(mod(p+75.,150.)-75.);float road=1.-smoothstep(20.,27.,min(q.x,q.y));float grid=step(73.5,max(q.x,q.y));float n=hash(floor(p*.25));vec3 c=mix(vec3(.026,.039,.049),vec3(.042,.056,.067),road);c+=vec3(.025,.034,.041)*n;float curb=1.-smoothstep(0.7,2.2,abs(min(q.x,q.y)-27.));c+=vec3(.04,.07,.083)*curb;float lane=1.-smoothstep(.4,1.2,min(q.x,q.y));c+=vec3(.10,.11,.12)*lane*step(.4,fract(max(q.x,q.y)/16.));c+=vec3(.025,.045,.056)*grid*.35;float streak=pow(max(0.,sin(p.x*.07+sin(p.y*.033)*2.)),10.);c+=vec3(.015,.055,.09)*streak*road*.4;float a=exp(-length((p-vec2(0.,260.))/vec2(380.,600.))*2.);float b=exp(-length((p-vec2(620.,480.))/vec2(270.,400.))*2.);c+=vec3(.06,.20,.26)*a*(.30+.70*streak)+vec3(.22,.04,.15)*b*(.30+.70*streak);float f=1.-exp(-length(cameraPosition-wp)*.00048);gl_FragColor=vec4(mix(c,fogColor,f*.78),1.);}' }));ground.rotation.x=-Math.PI/2;ground.position.y=-.4;g.add(ground);
-const wet=new Reflector(new THREE.PlaneGeometry(2800,2300),{color:0x597c92,textureWidth:448,textureHeight:256,multisample:0,clipBias:.003});wet.rotation.x=-Math.PI/2;wet.position.set(0,-.15,150);wet.material.transparent=true;wet.material.depthWrite=false;wet.material.fragmentShader=wet.material.fragmentShader.replace('gl_FragColor = vec4( blendOverlay( base.rgb, color ), 1.0 );','vec2 uv=vUv.xy/vUv.w; float ripple=sin(uv.y*1300.+sin(uv.x*430.)*2.); vec3 reflected=(texture2D(tDiffuse,uv+vec2(.003*ripple,0.)).rgb+texture2D(tDiffuse,uv+vec2(-.003,0.)).rgb+base.rgb)/3.; gl_FragColor=vec4(reflected*.56, .32+.11*ripple);');wet.material.needsUpdate=true;wet.visible=false;const reflectRender=wet.onBeforeRender;let lastReflect=0;wet.onBeforeRender=function(...args){const now=performance.now();if(now-lastReflect>100){lastReflect=now;reflectRender.apply(this,args)}};g.add(wet);
+ const ground=new THREE.Mesh(new THREE.PlaneGeometry(16000,16000),new THREE.ShaderMaterial({
+ uniforms:{t:{value:0},fogColor:{value:new THREE.Color(0x071522)},blockSize:{value:blockSize},roadHalf:{value:roadHalf}},
+ vertexShader:'varying vec3 wp;void main(){wp=(modelMatrix*vec4(position,1.)).xyz;gl_Position=projectionMatrix*viewMatrix*vec4(wp,1.);}',
+ fragmentShader:
+`varying vec3 wp;uniform float t,blockSize,roadHalf;uniform vec3 fogColor;
+ float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+ void main(){
+  vec2 p=wp.xz;vec2 q=abs(mod(p+blockSize*.5,blockSize)-blockSize*.5);
+  float across=min(q.x,q.y),along=max(q.x,q.y);
+  float aa=max(.5,fwidth(across));float road=1.-smoothstep(roadHalf-aa,roadHalf+aa,across);
+  float intersection=1.-smoothstep(roadHalf,roadHalf+4.,along);
+  float sidewalk=(1.-road)*(1.-smoothstep(roadHalf+9.,roadHalf+11.,across));
+  float grain=hash(floor(p*.43));float detailFade=1.-smoothstep(.8,2.5,max(fwidth(p.x),fwidth(p.y)));
+  vec3 c=mix(vec3(.023,.034,.043),vec3(.031,.039,.047),road);
+  c+=vec3(.016,.019,.023)*(grain-.5)*detailFade;
+  c=mix(c,vec3(.057,.063,.065),sidewalk*.8);
+  vec2 slabs=abs(mod(p+vec2(4.),8.)-4.);
+  float joints=(1.-smoothstep(.2,.55,min(slabs.x,slabs.y)))*sidewalk*detailFade;
+  c-=vec3(.023)*joints;
+  float curb=1.-smoothstep(.65,1.9,abs(across-roadHalf));
+  c+=vec3(.038,.047,.052)*curb;
+  float dash=step(.46,fract(along/20.));
+  float center=(1.-smoothstep(.45,.45+aa,across))*dash*(1.-intersection);
+  float edge=(1.-smoothstep(.45,.45+aa,abs(across-(roadHalf-3.))))*(1.-intersection);
+  c+=vec3(.18,.14,.075)*center+vec3(.09,.10,.10)*edge;
+  float cross=step(roadHalf+1.,along)*(1.-step(roadHalf+10.,along))*(1.-step(roadHalf-4.,across))*step(.44,fract(across/4.5));
+  c+=vec3(.12,.14,.14)*cross;
+  // Patchy wet asphalt, rather than a continuous polished mirror.
+  float broad=.5+.5*sin(p.x*.049+sin(p.y*.032)*2.1);float puddle=smoothstep(.48,.80,broad)*road;
+  float streak=pow(max(0.,sin(p.x*.075+sin(p.y*.029)*2.)),9.);
+  float a=exp(-length((p-vec2(0.,195.))/vec2(320.,480.))*2.);
+  float b=exp(-length((p-vec2(650.,475.))/vec2(310.,380.))*2.);
+  c+=(vec3(.028,.105,.14)*a+vec3(.12,.025,.075)*b)*puddle*(.24+.76*streak);
+  float f=1.-exp(-length(cameraPosition-wp)*.00048);
+  gl_FragColor=vec4(mix(max(c,vec3(0.)),fogColor,f*.78),1.);
+ }`
+ }));ground.rotation.x=-Math.PI/2;ground.position.y=-.4;g.add(ground);
+ const wet=new Reflector(new THREE.PlaneGeometry(2800,2300),{color:0x597c92,textureWidth:448,textureHeight:256,multisample:0,clipBias:.003});
+ wet.rotation.x=-Math.PI/2;wet.position.set(0,-.15,150);
+ wet.material.transparent=true;wet.material.depthWrite=false;
+ // Guard the shader patch: an upstream Reflector shader change must not turn the entire ground into a mirror.
+ const vertAnchor='varying vec4 vUv;',fragAnchor='gl_FragColor = vec4( blendOverlay( base.rgb, color ), 1.0 );';
+ const reflectionReady=wet.material.vertexShader.includes(vertAnchor)&&wet.material.vertexShader.includes('void main()')&&wet.material.fragmentShader.includes(vertAnchor)&&wet.material.fragmentShader.includes(fragAnchor);
+ if(reflectionReady){
+  wet.material.vertexShader=wet.material.vertexShader.replace(vertAnchor,vertAnchor+'\nvarying vec3 wetWorld;').replace('void main()', 'void main()').replace(/void main\(\)\s*\{/,m=>m+'\nwetWorld=(modelMatrix*vec4(position,1.)).xyz;');
+  wet.material.fragmentShader=wet.material.fragmentShader.replace(vertAnchor,vertAnchor+'\nvarying vec3 wetWorld;').replace(fragAnchor,
+   'vec2 p=wetWorld.xz; vec2 q=abs(mod(p+77.,154.)-77.); float road=1.-smoothstep(20.,24.,min(q.x,q.y)); float ripple=sin(p.y*.31+sin(p.x*.21)*2.); float puddle=smoothstep(.39,.78,.5+.5*sin(p.x*.049+sin(p.y*.032)*2.1)); vec2 uv=vUv.xy/vUv.w; vec3 reflected=(texture2D(tDiffuse,uv+vec2(.0018*ripple,0.)).rgb+texture2D(tDiffuse,uv-vec2(.0018,0.)).rgb+base.rgb)/3.; gl_FragColor=vec4(reflected*.75,road*puddle*(.26+.07*ripple));');
+  wet.material.needsUpdate=true;
+ }
+ wet.visible=false;const reflectRender=wet.onBeforeRender;let lastReflect=-Infinity;
+ wet.onBeforeRender=function(...args){const now=performance.now();if(now-lastReflect>100){lastReflect=now;reflectRender.apply(this,args)}};
+ g.add(wet);
  const blocks=[[],[],[],[]],tops=[],ribs=[],antennae=[],neons=[[],[],[]],rooftops=[],sidewalks=[],setbacks=[],awnings=[],roofRails=[];const centers=[...districts.values()].map(d=>[d.pos.x,d.pos.z,d.w*1.22]);centers.push([projection.position.x,projection.position.z,245]);
- for(let ix=-13;ix<=13;ix++)for(let iz=-15;iz<=8;iz++){let n=(ix+15)*97+iz+20,x=ix*154+(rng(n)*24-12),z=iz*154+(rng(n+19)*24-12);if(centers.some(([a,b,r])=>Math.hypot(x-a,z-b)<r+70))continue;if(z>780&&Math.abs(x)<1180)continue;const far=Math.hypot(x,z)>1150;if(!far&&z>260)continue;if(!far&&rng(n+7)>.42)continue;if(rng(n+4)<.10)continue;const h=far?65+Math.pow(rng(n+1),1.4)*600:35+rng(n+1)*115,w=42+rng(n+2)*48,dep=38+rng(n+3)*52,k=n%3;const ty=(n%4+4)%4;blocks[ty].push([x,h/2,z,w,h,dep]);tops.push([x,h+3,z,w*1.06,6,dep*1.06]);sidewalks.push([x,1.5,z,w+18,3,dep+18]);if(h>90&&rng(n+33)>.35){rooftops.push([x-w*.17,h+9,z+dep*.15,w*.28,12,dep*.26],[x+w*.16,h+7,z-dep*.14,w*.22,8,dep*.25])}if(h>220){const u=h*(.15+rng(n+5)*.15);blocks[(ty+1)%4].push([x,h+u/2,z,w*.67,u,dep*.68]);tops.push([x,h+u+3,z,w*.73,6,dep*.74]);if(rng(n+6)>.5){antennae.push([x,h+u+19,z,2,32,2]);neons[ty%3].push([x,h+u+36,z,4,3,4])}}if(h>135&&rng(n+67)>.50){const z0=z+dep*.46;setbacks.push([x,h*.36,z0,w*.86,5,dep*.22]);roofRails.push([x,h*.36+5,z0+dep*.12,w*.84,2,1.3])}if(!far){awnings.push([x,14,z+dep*.54,w*.84,2,13]);}if(h>100){ribs.push([x-w*.5,h*.5,z+dep*.5,2.1,h,2],[x+w*.5,h*.5,z+dep*.5,2.1,h,2]);neons[ty%3].push([x,h*.68,z+dep*.5+1,w*.78,2.3,2])}}
+ for(let ix=-13;ix<=13;ix++)for(let iz=-15;iz<=8;iz++){let n=(ix+15)*97+iz+20,x=(ix+.5)*blockSize+(rng(n)*8-4),z=(iz+.5)*blockSize+(rng(n+19)*8-4);if(besideRail(x,z,75))continue;if(centers.some(([a,b,r])=>Math.hypot(x-a,z-b)<r+70))continue;if(z>780&&Math.abs(x)<1180)continue;const far=Math.hypot(x,z)>1150;if(!far&&z>260)continue;if(!far&&rng(n+7)>.42)continue;if(rng(n+4)<.10)continue;const h=far?65+Math.pow(rng(n+1),1.4)*600:35+rng(n+1)*115,w=42+rng(n+2)*40,dep=38+rng(n+3)*44;const ty=(n%4+4)%4;blocks[ty].push([x,h/2,z,w,h,dep]);tops.push([x,h+3,z,w*1.06,6,dep*1.06]);sidewalks.push([x,1.5,z,w+18,3,dep+18]);if(h>90&&rng(n+33)>.35){rooftops.push([x-w*.17,h+9,z+dep*.15,w*.28,12,dep*.26],[x+w*.16,h+7,z-dep*.14,w*.22,8,dep*.25])}if(h>220){const u=h*(.15+rng(n+5)*.15);blocks[(ty+1)%4].push([x,h+u/2,z,w*.67,u,dep*.68]);tops.push([x,h+u+3,z,w*.73,6,dep*.74]);if(rng(n+6)>.5){antennae.push([x,h+u+19,z,2,32,2]);neons[ty%3].push([x,h+u+36,z,4,3,4])}}if(h>135&&rng(n+67)>.50){const z0=z+dep*.46;setbacks.push([x,h*.36,z0,w*.86,5,dep*.22]);roofRails.push([x,h*.36+5,z0+dep*.12,w*.84,2,1.3])}if(!far){awnings.push([x,14,z+dep*.54,w*.84,2,13]);}if(h>100){ribs.push([x-w*.5,h*.5,z+dep*.5,2.1,h,2],[x+w*.5,h*.5,z+dep*.5,2.1,h,2]);neons[ty%3].push([x,h*.68,z+dep*.5+1,w*.78,2.3,2])}}
  for(let i=0;i<4;i++)instanced(g,sharedBox,glass[i],blocks[i]);for(let i=0;i<3;i++)instanced(g,sharedBox,glow([0x55b9f8,0xe16eaf,0xf8be77][i],.85),neons[i]);instanced(g,sharedBox,roof,setbacks);instanced(g,sharedBox,trimMat,roofRails);instanced(g,sharedBox,metal,awnings);instanced(g,sharedBox,roof,tops);instanced(g,sharedBox,metal,ribs);instanced(g,sharedBox,metal,antennae);instanced(g,sharedBox,dark,rooftops);instanced(g,sharedBox,concrete,sidewalks);
  const plaza=new THREE.Group();projection.add(plaza);cyl(plaza,165,173,5,0,2.5,0,dark,48);ring(plaza,161,5.5,glow(0x467d9b),.9);cyl(plaza,102,115,28,0,14,0,metal,40);cyl(plaza,102,102,18,0,32,0,curvedGlass[0],40);cyl(plaza,112,112,5,0,43,0,roof,40);ring(plaza,110,46,glow(0x4fd7f4,1.25),2.4);ring(plaza,91,48,glow(0x82dfff),1.3);ring(plaza,72,52,glow(0x87dfff),1.1);sign(plaza,'AMIKA','HOMELAB OPERATOR',155,37,0,27,112,0x60ddff);
  for(let i=0;i<3;i++)ring(plaza,100+i*12,393+i*9,new THREE.MeshBasicMaterial({color:0x6bdefb,transparent:true,opacity:.46,depthWrite:false}),1.1);
-const rail=new THREE.CatmullRomCurve3(Array.from({length:32},(_,i)=>{const a=i/32*Math.PI*2;return V(Math.cos(a)*850,47+5*Math.sin(a*2),Math.sin(a)*650+50)}),true,'centripetal');
+
  const steel=new THREE.MeshStandardMaterial({color:0x40515b,metalness:.65,roughness:.39});g.add(new THREE.Mesh(new THREE.TubeGeometry(rail,192,6,8,true),steel));g.add(new THREE.Mesh(new THREE.TubeGeometry(rail,192,1.5,5,true),glow(0x58bbf7,.85)));
  const pillars=[];for(let i=0;i<36;i++){const p=rail.getPointAt(i/36);pillars.push([p.x,p.y/2,p.z,8,p.y,8])}instanced(g,sharedBox,metal,pillars);
  // Each carriage follows the rail independently rather than cutting across the curve.
@@ -103,10 +158,10 @@ const rail=new THREE.CatmullRomCurve3(Array.from({length:32},(_,i)=>{const a=i/3
   for(const side of [-1,1])for(let j=0;j<5;j++)box(carriage,1,5,5.4,side*9.1,11,(j-2)*7,glow(0x84b8cc,.62));
   box(carriage,18.5,1.2,38,0,5,0,glow(0xf162ab,.9));box(carriage,11,3,2,0,9,20,glow(i===0?0xd2f1ff:0x8c6584,1.1));trains.push(carriage);
  }
- const walks=[],lampPosts=[],lampHeads=[],pathStrips=[],drains=[],planters=[];for(let x=-960;x<=960;x+=160)for(let z=-660;z<=1000;z+=160){if(centers.some(([a,b,r])=>Math.hypot(x-a,z-b)<r))continue;for(let i=0;i<5;i++)walks.push([x+i*5-10,.25,z,2,.4,18]);drains.push([x+24,.3,z+24,10,.4,3]);if((x+z)%320===0)planters.push([x+34,2,z+30,13,4,13]);if((x+z)%320===0){lampPosts.push([x,11,z,1.7,22,1.7]);lampHeads.push([x,22,z,8,2,3]);pathStrips.push([x,0.4,z,6,.4,24])}}instanced(g,sharedBox,new THREE.MeshBasicMaterial({color:0x4f6269}),walks);instanced(g,sharedBox,metal,lampPosts);instanced(g,sharedBox,glow(0x9edbff,1.3),lampHeads);instanced(g,sharedBox,glow(0x488aa9,.55),pathStrips);instanced(g,sharedBox,dark,drains);instanced(g,sharedBox,concrete,planters);
+ const walks=[],lampPosts=[],lampHeads=[],pathStrips=[],drains=[],planters=[];for(let ix=-6;ix<=6;ix++)for(let iz=-5;iz<=6;iz++){const x=ix*blockSize+roadHalf+5,z=iz*blockSize+roadHalf+5;if(centers.some(([a,b,r])=>Math.hypot(x-a,z-b)<r))continue;drains.push([x,.3,z+15,10,.4,3]);if((ix+iz)%2===0)planters.push([x+11,2,z+11,11,4,11]);if((ix+iz)%2===0){lampPosts.push([x,11,z,1.7,22,1.7]);lampHeads.push([x,22,z,8,2,3]);pathStrips.push([x,0.4,z,6,.4,24])}}instanced(g,sharedBox,new THREE.MeshBasicMaterial({color:0x4f6269}),walks);instanced(g,sharedBox,metal,lampPosts);instanced(g,sharedBox,glow(0x9edbff,1.3),lampHeads);instanced(g,sharedBox,glow(0x488aa9,.55),pathStrips);instanced(g,sharedBox,dark,drains);instanced(g,sharedBox,concrete,planters);
 const trees=[];for(let i=0;i<36;i++){let a=i*Math.PI*2/36,r=170+((i%3)*45),x=projection.position.x+Math.cos(a)*r,z=projection.position.z+Math.sin(a)*r;trees.push([x,9,z,2,18,2])}instanced(g,sharedBox,metal,trees);instanced(g,new THREE.IcosahedronGeometry(1,1),new THREE.MeshStandardMaterial({color:0x90475e,emissive:0x442037,emissiveIntensity:.55,roughness:.9}),trees.flatMap(([x,y,z],i)=>[[x,26,z,10,12,10],[x+7,22,z+4,8,9,8],[x-6,21,z-3,9,10,9]]));
  // Ground illumination uses a shared soft texture and batched planes, not hundreds of lights.
  const lc=document.createElement('canvas');lc.width=lc.height=64;const lx=lc.getContext('2d'),lg=lx.createRadialGradient(32,32,0,32,32,32);lg.addColorStop(0,'rgba(255,255,255,.45)');lg.addColorStop(.35,'rgba(255,255,255,.16)');lg.addColorStop(1,'rgba(255,255,255,0)');lx.fillStyle=lg;lx.fillRect(0,0,64,64);const lt=new THREE.CanvasTexture(lc);const poolGeo=new THREE.PlaneGeometry(1,1);poolGeo.rotateX(-Math.PI/2);const pool=(color,items)=>instanced(g,poolGeo,new THREE.MeshBasicMaterial({color,map:lt,transparent:true,opacity:.58,depthWrite:false,blending:THREE.AdditiveBlending}),items);pool(0x71b4da,lampHeads.map(([x,y,z])=>[x,.5,z,54,1,54]));pool(0x55d8f1,[[projection.position.x,.65,projection.position.z,380,1,380]]);for(const d of districts.values())pool(accent[d.id],[[d.pos.x,.6,d.pos.z,d.w*2.1,1,d.w*2.1]]);
  const drones=[];for(let i=0;i<3;i++){const drone=new THREE.Group();box(drone,11,3,17,0,0,0,metal);box(drone,28,2,7,0,0,0,metal);box(drone,3,2,3,-12,0,0,glow(0x5adfff));box(drone,3,2,3,12,0,0,glow(0xf46ea9));g.add(drone);drones.push(drone)}
- return {group:g,buildings:blocks.reduce((a,b)=>a+b.length,0),update(t,low,high){ground.material.uniforms.t.value=t;wet.visible=!!high;trains.forEach((car,i)=>{const u=((t*.012-i*43/railLength)%1+1)%1,p=rail.getPointAt(u),v=rail.getTangentAt(u);car.position.copy(p);car.rotation.y=Math.atan2(v.x,v.z)});drones.forEach((o,i)=>{o.visible=!low;const a=t*.12+i*2.1;o.position.set(Math.cos(a)*670,160+75*i+Math.sin(a*2)*14,Math.sin(a)*490);o.rotation.y=-a})}};
+ return {group:g,buildings:blocks.reduce((a,b)=>a+b.length,0),reflectionReady,update(t,low,high){ground.material.uniforms.t.value=t;wet.visible=!!high&&reflectionReady;trains.forEach((car,i)=>{const u=((t*.012-i*43/railLength)%1+1)%1,p=rail.getPointAt(u),v=rail.getTangentAt(u);car.position.copy(p);car.rotation.y=Math.atan2(v.x,v.z)});drones.forEach((o,i)=>{o.visible=!low;const a=t*.12+i*2.1;o.position.set(Math.cos(a)*670,160+75*i+Math.sin(a*2)*14,Math.sin(a)*490);o.rotation.y=-a})}};
 }
