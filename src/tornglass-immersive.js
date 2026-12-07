@@ -81,13 +81,201 @@ const mediaNames=['emby','audiobookshelf','navidrome','qbittorrent','sonarr','ra
 for(const [id,items] of [['mini',tracked.filter(c=>!mediaNames.includes(c.name))],['media',media],['storage',disks.map(d=>({name:d.name,status:d.used>=85?'warning':'running'}))]]){const d=districts.get(id);items.forEach((c,i)=>{const s=satellite(d,c.name,['needle','twin','setback','dome','helix','crown','spire'][i%7],65+(i%4)*25,29+(i%3)*6,i,d.col);updateSat(s,c.status==='running'?'ok':c.status==='warning'||c.status==='starting'?'warn':'bad',d.col)});for(const [k,s] of d.satellites)if(!items.some(x=>x.name===k))updateSat(s,'unknown',d.col)}
 if(valid(h)||valid(n))upstreamDistrict(valid(h)?h:null,valid(n)?n:null);else if(hermesDistrict){group.remove(hermesDistrict.group);hermesDistrict.dispose();hermesDistrict=null;signature=''}
 $('coreReadout').textContent=ok?'CPU '+fmt(osCpu,'%')+'   RAM '+fmt(state.ram,'%')+'   GPU '+(valid(hp)?fmt(hp.gpu3d,'%'):'UNKNOWN'):'CORE / NO CURRENT DATA';const a=ok?state.alerts||[]:[];updateActivity(e,a);updateOps(a);$('status').textContent=ok?'● LIVE // '+new Date(state.updated).toLocaleTimeString():'● TELEMETRY STALE';$('status').className='top-right'+(ok?'':' warn');$('alert').textContent=ok?(a.length?'ATTENTION // '+a.map(x=>x.text).join('  •  '):'SYSTEM WATCH // NO SUSTAINED ALERTS'):'TELEMETRY UNAVAILABLE // CURRENT STATUS UNKNOWN';$('alert').className=a.length?'warn':'';if(focus)showDetail(focus);atlas.render();updateCityHud(ok,a,osCpu)}
-let audioEnabled=false,night='auto',seenAlerts=new Set(),activeAudio=null,opsTab=null,lastAlertList=[],voiceContext=null,voiceAnalyser=null,voiceSamples=null,voiceRequest=false,voiceGeneration=0;try{night=localStorage.getItem('cyberdeck-immersive-night')||'auto'}catch{}
-function isNight(){const hr=new Date().getHours();return night==='on'||night==='auto'&&(hr>=23||hr<7)}
-function stopVoice(){voiceGeneration++;if(activeAudio){activeAudio.pause();activeAudio.dispatchEvent(new Event('ended'));activeAudio=null}voiceAnalyser=null;voiceSamples=null}function ensureVoice(){try{if(!voiceContext)voiceContext=new (window.AudioContext||window.webkitAudioContext)();return voiceContext.resume()}catch{return Promise.resolve()}}function nightUI(){document.body.classList.toggle('night',isNight());$('night').textContent='NIGHT '+night.toUpperCase();if(isNight()&&activeAudio)stopVoice()}
-$('night').onclick=()=>{night=night==='auto'?'on':night==='on'?'off':'auto';try{localStorage.setItem('cyberdeck-immersive-night',night)}catch{}nightUI()};nightUI();
-$('voice').onclick=()=>{audioEnabled=!audioEnabled;$('voice').textContent=audioEnabled?'VOICE ON':'VOICE OFF';$('voice').classList.toggle('active',audioEnabled);seenAlerts=new Set(lastAlertList.map(a=>a.key));if(audioEnabled)ensureVoice();else stopVoice()};
-async function announce(a,manual=false){if(voiceRequest||activeAudio||(!audioEnabled&&!manual)||isNight()||$('almaPanel').classList.contains('open'))return;voiceRequest=true;const generation=++voiceGeneration;$('brief').disabled=true;$('brief').textContent='SYNTHESIZING';let url=null;try{const r=await fetch('/api/announce',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:manual?'briefing':a.key}),signal:AbortSignal.timeout(110000)});if(!r.ok)throw Error('voice unavailable ('+r.status+')');url=URL.createObjectURL(await r.blob());if(generation!==voiceGeneration||isNight()||$('almaPanel').classList.contains('open')||(!audioEnabled&&!manual)){URL.revokeObjectURL(url);return}const player=new Audio(url);activeAudio=player;if(voiceContext){try{const source=voiceContext.createMediaElementSource(player),analyser=voiceContext.createAnalyser();analyser.fftSize=256;source.connect(analyser);analyser.connect(voiceContext.destination);voiceAnalyser=analyser;voiceSamples=new Uint8Array(analyser.fftSize);player.addEventListener('ended',()=>{try{source.disconnect();analyser.disconnect()}catch{}},{once:true})}catch{voiceAnalyser=null;voiceSamples=null}}const cleanup=()=>{if(url){URL.revokeObjectURL(url);url=null}if(activeAudio===player){activeAudio=null;voiceAnalyser=null;voiceSamples=null}$('brief').textContent='BRIEFING';$('brief').disabled=false};player.onended=cleanup;player.onerror=cleanup;await player.play();$('brief').textContent='SPEAKING';$('voice').title='Amika voice gateway'}catch(e){if(url)URL.revokeObjectURL(url);activeAudio=null;voiceAnalyser=null;voiceSamples=null;$('brief').textContent='BRIEFING';$('voice').title='Amika playback unavailable; visual telemetry remains visible';$('activity').textContent='VOICE / '+String(e.message).slice(0,110);eventLineUntil=performance.now()+10000}finally{voiceRequest=false;if(!activeAudio){$('brief').disabled=false;$('brief').textContent='BRIEFING'}}}
-$('brief').onclick=()=>{if(isNight()){$('activity').textContent='VOICE / NIGHT MODE MUTED';eventLineUntil=performance.now()+5000;return}ensureVoice().then(()=>announce(null,true))};
+const remoteMode=$('voice').disabled;
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
+const centralClock=new Intl.DateTimeFormat('en-US',{timeZone:'America/Chicago',hour:'numeric',hourCycle:'h23'});
+const reactionStyles={
+  attention:{duration:1700,tint:0x90e9ff,lift:4,tilt:.035},
+  success:{duration:2400,tint:0x84efd6,lift:-6,tilt:-.025},
+  failure:{duration:3900,tint:0xf5c582,lift:2,tilt:.045},
+  recovery:{duration:2800,tint:0x8aecd6,lift:5,tilt:-.025},
+};
+const reactionTint=new THREE.Color();
+const padColor=pad.material.color.clone();
+let reaction=null,captionUntil=0,knownReactions=null;
+let audioEnabled=false,night='auto',activeAudio=null,opsTab=null,lastAlertList=[];
+let voiceContext=null,voiceAnalyser=null,voiceSamples=null,voiceRequest=null,stopPlayback=null;
+const pendingVoice=new Map(),heardFailures=new Map();
+try{night=localStorage.getItem('cyberdeck-immersive-night')||'auto'}catch{}
+
+function isNight(){
+  if(night!=='auto') return night==='on';
+  const hour=Number(centralClock.format(new Date()));
+  return hour>=23||hour<7;
+}
+
+function showAlmaCaption(text,duration=6500){
+  const caption=$('almaCaption');
+  caption.textContent=text;
+  caption.hidden=false;
+  captionUntil=performance.now()+duration;
+}
+
+function reactAsAlma(kind,text){
+  reaction={kind,started:performance.now()};
+  showAlmaCaption(text);
+}
+
+function updateAlmaPose(now){
+  const style=reaction&&reactionStyles[reaction.kind];
+  const elapsed=style?now-reaction.started:0;
+  const amount=style&&elapsed<style.duration?Math.sin(Math.PI*elapsed/style.duration):0;
+  const motion=reducedMotion.matches?0:amount;
+  almaSprite.position.y+=motion*(style?.lift||0);
+  almaSprite.material.rotation=motion*(style?.tilt||0);
+  pad.material.color.copy(padColor);
+  if(amount) pad.material.color.lerp(reactionTint.setHex(style.tint),amount*.5);
+  if(reaction&&elapsed>=style.duration) reaction=null;
+}
+
+function stopVoice(){
+  voiceRequest?.abort();
+  stopPlayback?.();
+}
+
+function ensureVoice(){
+  try{
+    if(!voiceContext) voiceContext=new (window.AudioContext||window.webkitAudioContext)();
+    return voiceContext.resume();
+  }catch{return Promise.resolve()}
+}
+
+function voicePaused(){
+  return remoteMode||isNight()||document.hidden||$('almaPanel').classList.contains('open');
+}
+
+function nightUI(){
+  document.body.classList.toggle('night',isNight());
+  $('night').textContent='NIGHT '+night.toUpperCase();
+  if(voicePaused()){
+    pendingVoice.clear();
+    if(activeAudio||voiceRequest) stopVoice();
+  }
+}
+
+$('night').onclick=()=>{
+  night=night==='auto'?'on':night==='on'?'off':'auto';
+  try{localStorage.setItem('cyberdeck-immersive-night',night)}catch{}
+  nightUI();
+};
+nightUI();
+document.addEventListener('visibilitychange',nightUI);
+$('voice').onclick=()=>{
+  audioEnabled=!audioEnabled;
+  $('voice').textContent=audioEnabled?'VOICE ON':'VOICE OFF';
+  $('voice').classList.toggle('active',audioEnabled);
+  pendingVoice.clear();
+  heardFailures.clear();
+  if(audioEnabled) ensureVoice().catch(()=>{});
+  else stopVoice();
+};
+
+async function announce(event){
+  if(voiceRequest||activeAudio||voicePaused()) return 'retry';
+  const brief=$('brief');
+  const request=new AbortController();
+  voiceRequest=request;
+  brief.disabled=true;
+  brief.textContent='SYNTHESIZING';
+  let url=null,dispose=null;
+  try{
+    const r=await fetch('/api/announce',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({key:event?.id||'briefing'}),
+      signal:AbortSignal.any([request.signal,AbortSignal.timeout(110_000)])});
+    if(r.status===429) return 'retry';
+    if(!r.ok) throw Error('voice unavailable ('+r.status+')');
+    const blob=await r.blob();
+    if(request.signal.aborted||voicePaused()) return;
+    url=URL.createObjectURL(blob);
+    const player=new Audio(url);
+    activeAudio=player;
+    let source=null,analyser=null;
+    dispose=()=>{
+      if(url){URL.revokeObjectURL(url);url=null}
+      source?.disconnect();
+      analyser?.disconnect();
+      if(activeAudio===player){
+        stopPlayback=null;
+        activeAudio=null;
+        voiceAnalyser=null;
+        voiceSamples=null;
+      }
+      brief.textContent='BRIEF ME';
+      brief.disabled=false;
+    };
+    stopPlayback=()=>{player.pause();dispose()};
+    player.addEventListener('ended',()=>{
+      if(activeAudio===player){
+        if(event?.kind==='failure') heardFailures.set(event.id,Date.now());
+        if(event?.kind==='recovery') heardFailures.delete(event.incident);
+      }
+      dispose();
+    },{once:true});
+    player.addEventListener('error',dispose,{once:true});
+    if(voiceContext){
+      analyser=voiceContext.createAnalyser();
+      analyser.fftSize=256;
+      source=voiceContext.createMediaElementSource(player);
+      source.connect(analyser);
+      analyser.connect(voiceContext.destination);
+      voiceAnalyser=analyser;
+      voiceSamples=new Uint8Array(analyser.fftSize);
+    }
+    await player.play();
+    if(request.signal.aborted||activeAudio!==player) return;
+    brief.textContent='SPEAKING';
+    if(event) showAlmaCaption(event.text);
+  }catch(e){
+    if(dispose) dispose();
+    else if(url) URL.revokeObjectURL(url);
+    if(!request.signal.aborted&&(!event||!e.message.endsWith('(409)'))){
+      $('voice').title='Alma voice unavailable';
+      showAlmaCaption('Voice unavailable. See the activity panel for details.');
+    }
+  }finally{
+    voiceRequest=null;
+    if(!activeAudio){
+      brief.disabled=false;
+      brief.textContent='BRIEF ME';
+    }
+  }
+}
+
+$('brief').onclick=()=>{
+  if(remoteMode){
+    const text=!fresh()?'Current status is unavailable.':
+      lastAlertList.length?lastAlertList[0].text:'No active Cyberdeck alerts.';
+    showAlmaCaption(text);
+    return;
+  }
+  if(voicePaused()){showAlmaCaption('Voice is paused.');return}
+  ensureVoice().then(()=>announce(null)).catch(()=>showAlmaCaption('Voice unavailable.'));
+};
+
+function updateAlmaReactions(events){
+  if(!Array.isArray(events)) return;
+  const now=Date.now();
+  const recent=events.filter(event=>now-event.seenAt<120_000);
+  const current=new Set(recent.map(event=>event.id));
+  const incoming=knownReactions?recent.filter(event=>!knownReactions.has(event.id)):[];
+  knownReactions=current;
+  const newest=incoming.findLast(event=>event.kind==='failure')||incoming.at(-1);
+  if(newest) reactAsAlma(newest.kind,newest.text);
+
+  for(const [id,at] of heardFailures) if(now-at>24*60*60_000) heardFailures.delete(id);
+  for(const event of recent) if(event.kind==='recovery') pendingVoice.delete(event.incident);
+  if(!audioEnabled||voicePaused()){
+    pendingVoice.clear();
+    return;
+  }
+  for(const event of incoming){
+    if(event.voice&&(event.kind==='failure'||heardFailures.has(event.incident))) pendingVoice.set(event.id,event);
+  }
+  for(const [id] of pendingVoice) if(!current.has(id)) pendingVoice.delete(id);
+  if(activeAudio||voiceRequest) return;
+  const next=pendingVoice.values().next().value;
+  if(next) announce(next).then(result=>{if(result!=='retry') pendingVoice.delete(next.id)});
+}
 
 let priorActivity=null,eventLineUntil=0,replayUntil=0;function districtForAlert(key){return /^(MINI|VENGEANCE)[A-Z]:|backup|disk-health/.test(key)?'storage':/cron|hermes|n8n|workflow/.test(key)?'agents':/^mini-/.test(key)?'mini':/cpu|ram|gpu/.test(key)?'host':/pi|network|kuma/.test(key)?'network':/torrent|emby|arr-health/.test(key)?'media':'mini'}
 function emitActivity(a,b,text,col){const l=links.find(x=>x.a===a&&x.b===b||x.a===b&&x.b===a);if(l)for(let i=0;i<4;i++)points.spawn(l.curve,new THREE.Color(col).multiplyScalar(1.7),2.5+i*.12,l.a!==a,0);$('activity').textContent='EVENT // '+text;eventLineUntil=performance.now()+20000}
@@ -97,7 +285,12 @@ if(c.playing!=null&&old.playing!=null&&c.playing>old.playing)emitActivity('mini'
 if(c.runs!=null&&old.runs!=null&&c.runs!==old.runs)emitActivity('host','agents','Hermes active runs changed to '+c.runs,0xd6b4ff);
 if(c.backup&&old.backup&&c.backup>old.backup)emitActivity('mini','storage','New Backuparr completion record',0x9affd6);
 const raised=alerts.find(x=>!old.alerts.has(x.key));if(raised){const id=districtForAlert(raised.key);const d=districts.get(id);if(d){const l=links.find(x=>x.a===id||x.b===id);if(l)emitActivity(l.a,l.b,raised.text,0xffb34d)}if(tour&&!isNight()&&!$('almaPanel').classList.contains('open')){fly(id);nextTour=performance.now()+24000}}}
-function updateOps(a){nightUI();lastAlertList=a;const freshAlerts=a.filter(x=>!seenAlerts.has(x.key));if(audioEnabled&&!isNight()&&!activeAudio&&!voiceRequest&&freshAlerts.length)announce(freshAlerts[0]);seenAlerts=new Set(a.map(x=>x.key));if(opsTab)renderOps(opsTab)}
+function updateOps(alerts){
+  nightUI();
+  lastAlertList=alerts;
+  if(fresh()) updateAlmaReactions(state.almaReactions);
+  if(opsTab) renderOps(opsTab);
+}
 function opRow(p,a,b){const r=document.createElement('div');r.className='row';for(const x of [a,b]){const s=document.createElement('span');s.textContent=x;r.append(s)}p.append(r)}
 function renderOps(tab){opsTab=tab;focus=null;const p=$('detail');const scroll=p.scrollTop;p.replaceChildren();const h=document.createElement('h2');h.textContent=tab==='jobs'?'HERMES / SCHEDULED OPERATIONS':'INCIDENT JOURNAL';p.append(h);if(tab==='jobs'){const c=state?.extended?.cron;if(!valid(c)){opRow(p,'Scheduler telemetry','UNKNOWN')}else{opRow(p,'Homelab profile enabled',String(c.enabled));opRow(p,'Paused / disabled',String(c.paused));opRow(p,'Last status error',String(c.failed));opRow(p,'Ticker heartbeat',c.heartbeat?new Date(c.heartbeat).toLocaleTimeString():'UNKNOWN');for(const j of c.jobs||[])opRow(p,j.name,j.lastStatus.toUpperCase()+' / '+(j.nextRun?new Date(j.nextRun).toLocaleString():'no next run'))}}else{for(const a of lastAlertList)opRow(p,'ACTIVE ALERT',a.text);for(const v of state?.incidents||[]){const row=document.createElement('button');row.className='incidentReplay';row.type='button';row.textContent=new Date(v.at).toLocaleString()+' | '+v.event.toUpperCase()+' | '+v.text;row.title='Replay location of recorded incident';row.onclick=()=>replayIncident(v);p.append(row)}if(!lastAlertList.length&&!state?.incidents?.length)opRow(p,'No recorded incidents','—');const note=document.createElement('p');note.textContent='No longer reported is not proof of recovery.';p.append(note)}const close=document.createElement('button');close.textContent='CLOSE';close.onclick=()=>{opsTab=null;p.classList.remove('open')};p.append(close);p.classList.add('open');p.scrollTop=scroll}
 $('jobs').onclick=()=>{disableTour();renderOps('jobs')};$('incidents').onclick=()=>{disableTour();renderOps('incidents')};$('alert').onclick=()=>{disableTour();const key=lastAlertList[0]?.key||'';const id=districtForAlert(key);if(lastAlertList.length)fly(id);renderOps('incidents')};
@@ -122,11 +315,11 @@ $('flight').onclick=()=>{if(flightMode){disableTour();return}disableTour();fligh
 $('street').onclick=()=>{streetMode=!streetMode;$('street').classList.toggle('active',streetMode);$('street').textContent=streetMode?'STREET VIEW ON':'STREET VIEW';if(streetMode){disableTour();fly(focus||'agents',false)}else home()};$('home').onclick=()=>{disableTour();streetMode=false;$('street').classList.remove('active');$('street').textContent='STREET VIEW';home()};for(const id of ['agents','mini','storage','network','media'])$(id).onclick=()=>{disableTour();fly(id,true)};
 $('fx').onclick=()=>{quality=quality==='auto'?'eco':quality==='eco'?'balanced':quality==='balanced'?'cinema':'auto';$('fx').textContent=(quality==='cinema'?'HIGH':quality.toUpperCase())+' FX'};
 $('theater').onclick=()=>{theater=!theater;document.body.classList.toggle('theater',theater);$('theater').classList.toggle('active',theater);$('theater').textContent=theater?'EXIT CINEMA':'CINEMA VIEW';if(theater){focus=null;opsTab=null;$('detail').classList.remove('open')}};window.addEventListener('keydown',e=>{if(e.key==='Escape'&&theater)$('theater').click()});$('full').onclick=()=>document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen().catch(()=>{});
-$('alma').onclick=()=>{if($('almaPanel').classList.contains('open'))return;stopVoice();disableTour();transition={start:performance.now(),from:camera.position.clone(),fromTarget:controls.target.clone(),to:projection.position.clone().add(vec(130,96,260)),target:projection.position.clone().add(vec(0,80,0))};const f=document.createElement('iframe');f.title='Amika / Hermes voice interface';f.allow='microphone; autoplay';f.src='http://127.0.0.1:53000/use?kiosk=1&cyberdeck=1';$('almaMount').append(f);$('almaPanel').classList.add('open')};$('closeAlma').onclick=()=>{$('almaMount').replaceChildren();$('almaPanel').classList.remove('open')};
-controls.addEventListener('start',()=>{transition=null;disableTour()});let down=null;view.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);view.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;const r=view.getBoundingClientRect(),p=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),ray=new THREE.Raycaster();ray.setFromCamera(p,camera);const hit=ray.intersectObjects(hits)[0];if(hit){disableTour();hit.object.userData.id==='alma'?$('alma').click():fly(hit.object.userData.id,true)}});
+$('alma').onclick=()=>{if($('almaPanel').classList.contains('open'))return;pendingVoice.clear();stopVoice();disableTour();transition={start:performance.now(),from:camera.position.clone(),fromTarget:controls.target.clone(),to:projection.position.clone().add(vec(130,96,260)),target:projection.position.clone().add(vec(0,80,0))};const f=document.createElement('iframe');f.title='Amika / Hermes voice interface';f.allow='microphone; autoplay';f.src='http://127.0.0.1:53000/use?kiosk=1&cyberdeck=1';$('almaMount').append(f);$('almaPanel').classList.add('open')};$('closeAlma').onclick=()=>{$('almaMount').replaceChildren();$('almaPanel').classList.remove('open')};
+controls.addEventListener('start',()=>{transition=null;disableTour()});let down=null;view.addEventListener('pointerdown',e=>down=[e.clientX,e.clientY]);view.addEventListener('pointerup',e=>{if(!down||Math.hypot(e.clientX-down[0],e.clientY-down[1])>6)return;const r=view.getBoundingClientRect(),p=new THREE.Vector2((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1),ray=new THREE.Raycaster();ray.setFromCamera(p,camera);const hit=ray.intersectObjects(hits)[0];if(hit){disableTour();hit.object.userData.id==='alma'?reactAsAlma('attention','Alma is here.'):fly(hit.object.userData.id,true)}});
 async function poll(){try{const r=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(4000)});if(!r.ok)throw Error('HTTP');state=await r.json();received=Date.now();update()}catch{if(state)update()}}
 for(const d of districts.values())$('district-'+d.id)?.addEventListener('click',()=>{disableTour();fly(d.id,true)});$('overviewAtlas').onclick=()=>$('atlas').click();const atlas=createMonitorAtlas({getState:()=>state,onOpen:()=>{disableTour();focus=null;opsTab=null;$('detail').classList.remove('open')},onFocus:id=>{disableTour();fly(id,true)}});poll();setInterval(poll,5000);let prev=performance.now();let lastQuality=null;
-function frame(now){requestAnimationFrame(frame);const hp=state?.extended?.hostPerf;const loadCpu=valid(hp)?hp.cpu:(state?.cpu||0);const low=quality==='eco'||(quality==='auto'&&(isNight()||loadCpu>=80||(state?.ram||0)>=90||(valid(hp)&&Math.max(hp.gpu3d||0,hp.gpuCompute||0)>=90)||$('almaPanel').classList.contains('open')));const fps=document.hidden?1:low?15:quality==='balanced'?24:30;if(now-lastFrame<1000/fps)return;lastFrame=now;const dt=Math.min(.08,(now-prev)/1000);prev=now;const t=now/1000;holoTime.value=t;holoDetail.value=low?0:1;if(almaSprite){almaSprite.material.opacity=(isNight()?.48:.93)+Math.sin(t*2)*.025;almaSprite.position.y=237+Math.sin(t*.9)*2;if(talkAtlas&&voiceAnalyser&&voiceSamples&&activeAudio&&!activeAudio.paused){voiceAnalyser.getByteTimeDomainData(voiceSamples);let sum=0;for(const v of voiceSamples){const x=(v-128)/128;sum+=x*x}const level=Math.sqrt(sum/voiceSamples.length);const f=Math.min(7,Math.max(0,Math.round(level*26)));if(almaSprite.material.map!==talkAtlas){almaSprite.material.map=talkAtlas;almaSprite.material.needsUpdate=true}if(f!==talkFrame){talkFrame=f;talkAtlas.offset.set((f%4)/4,1-(Math.floor(f/4)+1)/2)}}else if(amikaAtlas){if(almaSprite.material.map!==amikaAtlas){almaSprite.material.map=amikaAtlas;almaSprite.material.needsUpdate=true}talkFrame=-1;const frame=Math.floor(t*8)%24;if(frame!==amikaFrame){amikaFrame=frame;amikaAtlas.offset.set((frame%6)/6,1-(Math.floor(frame/6)+1)/4)}}}if(replayUntil&&now>replayUntil){replayUntil=0;$('replay').hidden=true}if(eventLineUntil&&now>eventLineUntil){eventLineUntil=0;$('activity').textContent='EVENT WATCH // AWAITING NEW ACTIVITY'}for(const d of districts.values()){const near=camera.position.distanceTo(d.pos)<730;for(const sat of d.satellites.values())if(sat.tag)sat.tag.visible=near&&d.status!=='unknown'}const profile=low?'eco':quality==='balanced'?'balanced':'high';if(profile!==lastQuality){lastQuality=profile;streetLights.visible=true;$('qualityState').textContent=low?'ECO / 15 FPS':profile==='balanced'?'BALANCED / 24 FPS':'HIGH / 30 FPS';renderer.setPixelRatio(Math.min(devicePixelRatio,low?.95:profile==='balanced'?1.15:1.5));composer.setPixelRatio(renderer.getPixelRatio());renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);bloom.strength=low?.28:profile==='balanced'?.44:.54;bloom.threshold=low?.72:.65}
+function frame(now){requestAnimationFrame(frame);const hp=state?.extended?.hostPerf;const loadCpu=valid(hp)?hp.cpu:(state?.cpu||0);const low=quality==='eco'||(quality==='auto'&&(isNight()||loadCpu>=80||(state?.ram||0)>=90||(valid(hp)&&Math.max(hp.gpu3d||0,hp.gpuCompute||0)>=90)||$('almaPanel').classList.contains('open')));const fps=document.hidden?1:low?15:quality==='balanced'?24:30;if(now-lastFrame<1000/fps)return;lastFrame=now;const dt=Math.min(.08,(now-prev)/1000);prev=now;const t=now/1000;holoTime.value=t;holoDetail.value=low?0:1;if(almaSprite){almaSprite.material.opacity=(isNight()?.48:.93)+Math.sin(t*2)*.025;almaSprite.position.y=237+Math.sin(t*.9)*2;updateAlmaPose(now);if(talkAtlas&&voiceAnalyser&&voiceSamples&&activeAudio&&!activeAudio.paused){voiceAnalyser.getByteTimeDomainData(voiceSamples);let sum=0;for(const v of voiceSamples){const x=(v-128)/128;sum+=x*x}const level=Math.sqrt(sum/voiceSamples.length);const f=Math.min(7,Math.max(0,Math.round(level*26)));if(almaSprite.material.map!==talkAtlas){almaSprite.material.map=talkAtlas;almaSprite.material.needsUpdate=true}if(f!==talkFrame){talkFrame=f;talkAtlas.offset.set((f%4)/4,1-(Math.floor(f/4)+1)/2)}}else if(amikaAtlas){if(almaSprite.material.map!==amikaAtlas){almaSprite.material.map=amikaAtlas;almaSprite.material.needsUpdate=true}talkFrame=-1;const frame=Math.floor(t*8)%24;if(frame!==amikaFrame){amikaFrame=frame;amikaAtlas.offset.set((frame%6)/6,1-(Math.floor(frame/6)+1)/4)}}}if(captionUntil&&now>captionUntil){captionUntil=0;$('almaCaption').hidden=true}if(replayUntil&&now>replayUntil){replayUntil=0;$('replay').hidden=true}if(eventLineUntil&&now>eventLineUntil){eventLineUntil=0;$('activity').textContent='EVENT WATCH // AWAITING NEW ACTIVITY'}for(const d of districts.values()){const near=camera.position.distanceTo(d.pos)<730;for(const sat of d.satellites.values())if(sat.tag)sat.tag.visible=near&&d.status!=='unknown'}const profile=low?'eco':quality==='balanced'?'balanced':'high';if(profile!==lastQuality){lastQuality=profile;streetLights.visible=true;$('qualityState').textContent=low?'ECO / 15 FPS':profile==='balanced'?'BALANCED / 24 FPS':'HIGH / 30 FPS';renderer.setPixelRatio(Math.min(devicePixelRatio,low?.95:profile==='balanced'?1.15:1.5));composer.setPixelRatio(renderer.getPixelRatio());renderer.setSize(innerWidth,innerHeight);composer.setSize(innerWidth,innerHeight);bloom.strength=low?.28:profile==='balanced'?.44:.54;bloom.threshold=low?.72:.65}
 if(flightMode&&!transition&&now>=flightNext){const id=flightPlan[flightIndex++%flightPlan.length];const {to,target}=cityView(id,false,true);transition={start:now,from:camera.position.clone(),fromTarget:controls.target.clone(),to,target,street:true,duration:6000};flightNext=now+10000}if(tour&&!transition&&now>nextTour&&!isNight()){nextTour=now+20000;if(tourIndex===0)home();else fly(['agents','mini','storage','network','media'][tourIndex-1]);tourIndex=(tourIndex+1)%6}
 if(transition){const u=Math.min(1,(now-transition.start)/(transition.duration||3400)),e=u*u*(3-2*u);camera.position.lerpVectors(transition.from,transition.to,e);if(transition.street)camera.position.y+=Math.sin(u*Math.PI)*(transition.duration?90:170);controls.target.lerpVectors(transition.fromTarget,transition.target,e);if(u===1)transition=null}else if(tour&&!low){const off=camera.position.clone().sub(controls.target);off.applyAxisAngle(vec(0,1,0),dt*.016);camera.position.copy(controls.target).add(off)}
 controls.update();camera.updateMatrixWorld();fitCityLabels();atmosphere.update(t,low,isNight());districtSigns.update(camera,low);realCity.update(t,low,quality==='cinema'&&!matchMedia('(pointer: coarse)').matches);for(const o of orbiters){o.obj.position.y=o.base+Math.sin(t*.7+o.phase)*7;o.obj.rotation.z=t*.04}
