@@ -51,15 +51,15 @@ function ring(g,r,y,c,t=1.8){const m=solid(g,new THREE.TorusGeometry(r,t,5,48),c
 function floors(g,w,d,h,x,z,style=0,base=0){box(g,w,h,d,x,base+h/2,z,glass[style%3]);box(g,w*1.045,6,d*1.045,x,base+h+3,z,roof);box(g,w*1.05,4,d*1.05,x,base+3,z,metal);for(let y=base+36;y<base+h-12;y+=40)box(g,w*1.025,2.2,d*1.025,x,y,z,metal);for(const side of [-1,1]){box(g,2.8,h,2.8,x+side*w*.493,base+h/2,z+d*.493,trimMat);box(g,2.8,h,2.8,x+side*w*.493,base+h/2,z-d*.493,trimMat)}}
 function sign(g,text,sub,w,h,x,y,z,c){const cv=document.createElement('canvas');cv.width=1024;cv.height=256;const ctx=cv.getContext('2d');ctx.fillStyle='#071624';ctx.fillRect(0,0,1024,256);ctx.strokeStyle='#'+new THREE.Color(c).getHexString();ctx.lineWidth=8;ctx.strokeRect(5,5,1014,246);ctx.fillStyle='#f0faff';ctx.font='bold 76px Arial,sans-serif';ctx.fillText(text,36,110);ctx.font='30px Arial,sans-serif';ctx.fillStyle='#'+new THREE.Color(c).getHexString();ctx.fillText(sub,40,180);const tex=new THREE.CanvasTexture(cv);tex.colorSpace=THREE.SRGBColorSpace;const m=solid(g,new THREE.PlaneGeometry(w,h),new THREE.MeshBasicMaterial({map:tex,side:THREE.DoubleSide}),x,y,z);return m}
 export function realisticLandmark(d){
- const {id,w,h}=d,c=accent[id],g=new THREE.Group(),neon=glow(c,1.2),signal=glow(c,1.25);const base=box(g,w*1.55,12,w*1.35,0,6,0,concrete);
+ const {id,w,h}=d,c=accent[id],g=new THREE.Group(),neon=glow(c,.78),signal=glow(c,1.25);const base=box(g,w*1.55,12,w*1.35,0,6,0,concrete);
  box(g,w*1.58,2,w*1.38,0,13,0,roof);
  if(id==='agents'){
   floors(g,w*.95,w*.77,h*.76,0,0,2,14);floors(g,w*.60,w*.55,h*.22,0,0,0,h*.77+14);
-  for(const s of [-1,1]){floors(g,w*.39,w*.60,h*.49,s*w*.55,0,2,14);box(g,5,h*.73,5,s*w*.48,h*.39,w*.40,neon);box(g,w*.41,7,w*.62,s*w*.55,h*.49+20,0,neon)}
+  for(const s of [-1,1]){floors(g,w*.39,w*.60,h*.49,s*w*.55,0,2,14);box(g,6,h*.73,6,s*w*.48,h*.39,w*.40,trimMat);box(g,1.7,h*.73,1.7,s*w*.48,h*.39,w*.40+3.1,neon);box(g,w*.41,7,w*.62,s*w*.55,h*.49+20,0,roof);box(g,w*.39,1.4,2,s*w*.55,h*.49+20,w*.31+1,neon)}
   const cap=cyl(g,5,w*.25,h*.15,0,h*1.02,0,metal,8);cyl(g,1.4,1.4,46,0,h*1.10,0,neon,6);sign(g,'HERMES','AUTOMATION / AGENTS',w*1.22,32,0,h*.60,w*.40+1,c);
  }else if(id==='host'){
   floors(g,w*1.23,w*.98,h*.48,0,0,1,14);floors(g,w*.87,w*.72,h*.30,0,0,0,h*.48+18);floors(g,w*.53,w*.49,h*.19,0,0,1,h*.78+22);
-  for(const s of [-1,1]){box(g,5,h*.64,5,s*w*.43,h*.33,w*.38,neon);box(g,w*.24,16,w*.24,s*w*.36,h*.80,0,metal);cyl(g,2,2,40,s*w*.36,h*.86,0,neon,6)}sign(g,'VENGEANCE','COMPUTE / CORE',w*1.18,35,0,h*.42,w*.50+1,c);
+  for(const s of [-1,1]){box(g,4,h*.64,4,s*w*.43,h*.33,w*.38,trimMat);box(g,1.6,h*.64,1.6,s*w*.43,h*.33,w*.38+2.1,neon);box(g,w*.24,16,w*.24,s*w*.36,h*.80,0,metal);cyl(g,2,2,40,s*w*.36,h*.86,0,neon,6)}sign(g,'VENGEANCE','COMPUTE / CORE',w*1.18,35,0,h*.42,w*.50+1,c);
  }else if(id==='mini'){
   const levels=5;for(let i=0;i<levels;i++){let r=w*(.64-i*.05),y=18+i*h*.165,hh=h*.14;cyl(g,r*.94,r*.98,hh,0,y+hh*.5,0,curvedGlass[i%3],32);cyl(g,r*1.05,r*1.05,5,0,y+hh+2,0,roof,32);ring(g,r*1.04,y+hh+4,neon,1.2);for(let j=0;j<8;j++){let a=j*Math.PI/4+i*.23;box(g,8,4,12,Math.cos(a)*r*.98,y+hh+6,Math.sin(a)*r*.98,planterMat)}}cyl(g,w*.17,w*.27,h*.14,0,h*.91,0,glass[0]);ring(g,w*.25,h*.98,neon);sign(g,'MINI','APPS / TOOLS / SERVICES',w*1.15,34,0,h*.43,w*.56,c);
  }else if(id==='storage'){
@@ -71,7 +71,7 @@ export function realisticLandmark(d){
   for(let i=0;i<4;i++){const r=w*(.68-i*.075),hh=h*.20,y=14+i*(hh+5);cyl(g,r,r,hh,0,y+hh/2,0,curvedGlass[2],40);cyl(g,r*1.035,r*1.035,5,0,y+hh+2,0,roof,40);ring(g,r*1.04,y+hh+4,neon,1.3)}sign(g,'MEDIA','STREAM / LIBRARY / CONTENT',w*1.24,38,0,h*.61,w*.61,c);const cap=cyl(g,w*.38,w*.45,8,0,h*.95,0,metal);ring(g,w*.40,h*.95+6,neon);
  }
  // Street-level occupied frontage, narrow accent lights and protected entrances.
- const arcadeWidth=w*1.17;for(let i=0;i<7;i++){const x=(i-3)*arcadeWidth/7;box(g,arcadeWidth/7-3,16,5,x,23,w*.60,glass[(i+2)%glass.length]);box(g,2,18,7,x+arcadeWidth/14,23,w*.60,metal)}box(g,arcadeWidth,3,11,0,33,w*.62,roof);box(g,w*1.28,1.6,2,0,15,w*.56,neon);const indicator=cyl(g,w*.07,w*.08,5,w*.56,23,w*.53,signal,12);
+ const arcadeWidth=w*1.17;for(let i=0;i<7;i++){const x=(i-3)*arcadeWidth/7;box(g,arcadeWidth/7-3,16,5,x,23,w*.60,lowriseGlass);box(g,2,18,7,x+arcadeWidth/14,23,w*.60,metal)}box(g,arcadeWidth,3,11,0,33,w*.62,roof);box(g,w*1.28,1.6,2,0,15,w*.56,neon);const indicator=cyl(g,w*.07,w*.08,5,w*.56,23,w*.53,signal,12);
  return {group:g,setColor(value){signal.color.setHex(value).multiplyScalar(1.15)}};
 }
 // Service satellites retain their individual live status lamp, but use a compact
@@ -133,16 +133,16 @@ export function createRealCity(scene,districts,projection){
   vec2 slabs=abs(mod(p+vec2(4.),8.)-4.);
   float joints=(1.-smoothstep(.2,.55,min(slabs.x,slabs.y)))*sidewalk*detailFade;
   c-=vec3(.023)*joints;
-  float curb=1.-smoothstep(.65,1.9,abs(across-roadHalf));
+  float markingFade=(1.-smoothstep(620.,2400.,length(cameraPosition-wp)))*(.25+.75*detailFade);float curb=(1.-smoothstep(.65,1.9,abs(across-roadHalf)))*markingFade;
   c+=vec3(.022,.029,.035)*curb;
   float dash=step(.46,fract(along/20.));
   float center=(1.-smoothstep(.45,.45+aa,across))*dash*(1.-intersection);
   float edge=(1.-smoothstep(.45,.45+aa,abs(across-(roadHalf-3.))))*(1.-intersection);
-  c+=vec3(.095,.075,.040)*center+vec3(.037,.046,.052)*edge;
+  c+=(vec3(.082,.065,.034)*center+vec3(.030,.038,.045)*edge)*markingFade;
   float cross=step(roadHalf+1.,along)*(1.-step(roadHalf+10.,along))*(1.-step(roadHalf-4.,across))*step(.44,fract(across/4.5));
-  c+=vec3(.065,.078,.082)*cross;
+  c+=vec3(.065,.078,.082)*cross*markingFade;
   // Patchy wet asphalt, rather than a continuous polished mirror.
-  float broad=.5+.5*sin(p.x*.049+sin(p.y*.032)*2.1);float puddle=smoothstep(.48,.80,broad)*road;
+  float broad=.5+.24*sin(p.x*.049+sin(p.y*.032)*2.1)+.16*sin(p.y*.083+p.x*.019)+.10*cos(p.x*.13-p.y*.041);float puddle=smoothstep(.44,.76,broad)*road;c-=vec3(.009,.008,.006)*puddle;
   float streak=pow(max(0.,sin(p.x*.075+sin(p.y*.029)*2.)),9.);
   float a=exp(-length((p-vec2(0.,195.))/vec2(320.,480.))*2.);
   float b=exp(-length((p-vec2(650.,475.))/vec2(310.,380.))*2.);
@@ -164,7 +164,7 @@ export function createRealCity(scene,districts,projection){
  if(reflectionReady){
   wet.material.vertexShader=wet.material.vertexShader.replace(vertAnchor,vertAnchor+'\nvarying vec3 wetWorld;').replace('void main()', 'void main()').replace(/void main\(\)\s*\{/,m=>m+'\nwetWorld=(modelMatrix*vec4(position,1.)).xyz;');
   wet.material.fragmentShader=wet.material.fragmentShader.replace(vertAnchor,vertAnchor+'\nvarying vec3 wetWorld;').replace(fragAnchor,
-   'vec2 p=wetWorld.xz; vec2 q=abs(mod(p+77.,154.)-77.); float road=1.-smoothstep(20.,24.,min(q.x,q.y)); road*=1.-(1.-smoothstep(100.,135.,abs(p.x)))*smoothstep(335.,365.,p.y)*(1.-smoothstep(705.,755.,p.y)); float ripple=sin(p.y*.31+sin(p.x*.21)*2.); float puddle=smoothstep(.39,.78,.5+.5*sin(p.x*.049+sin(p.y*.032)*2.1)); vec2 uv=vUv.xy/vUv.w; vec3 reflected=(texture2D(tDiffuse,uv+vec2(.0018*ripple,0.)).rgb+texture2D(tDiffuse,uv-vec2(.0018,0.)).rgb+base.rgb)/3.; gl_FragColor=vec4(reflected*.75,road*puddle*(.26+.07*ripple));');
+   'vec2 p=wetWorld.xz; vec2 q=abs(mod(p+77.,154.)-77.); float road=1.-smoothstep(20.,24.,min(q.x,q.y)); road*=1.-(1.-smoothstep(100.,135.,abs(p.x)))*smoothstep(335.,365.,p.y)*(1.-smoothstep(705.,755.,p.y)); float ripple=sin(p.y*.31+sin(p.x*.21)*2.); float broad=.5+.24*sin(p.x*.049+sin(p.y*.032)*2.1)+.16*sin(p.y*.083+p.x*.019)+.10*cos(p.x*.13-p.y*.041); float puddle=smoothstep(.44,.76,broad); vec2 uv=vUv.xy/vUv.w; vec3 reflected=(texture2D(tDiffuse,uv+vec2(.0018*ripple,0.)).rgb+texture2D(tDiffuse,uv-vec2(.0018,0.)).rgb+base.rgb)/3.; gl_FragColor=vec4(reflected*.75,road*puddle*(.26+.07*ripple));');
   wet.material.needsUpdate=true;
  }
  wet.visible=false;const reflectRender=wet.onBeforeRender;let lastReflect=-Infinity;
@@ -184,7 +184,8 @@ export function createRealCity(scene,districts,projection){
  // Faceted mechanical penthouses provide architectural variety without per-building draw calls.
  const crownGeo=new THREE.CylinderGeometry(.39,.70710678,1,4,1,false,Math.PI/4);instanced(g,crownGeo,roof,crownShapes);for(let i=0;i<3;i++)instanced(g,sharedBox,glow([0x55b9f8,0xe16eaf,0xf8be77][i],.85),neons[i]);instanced(g,sharedBox,roof,setbacks);instanced(g,sharedBox,trimMat,roofRails);instanced(g,sharedBox,metal,awnings);instanced(g,sharedBox,roof,tops);instanced(g,sharedBox,metal,ribs);instanced(g,sharedBox,metal,antennae);instanced(g,sharedBox,dark,rooftops);instanced(g,sharedBox,concrete,sidewalks);
  const plaza=new THREE.Group();projection.add(plaza);cyl(plaza,165,173,5,0,2.5,0,dark,48);ring(plaza,161,5.5,glow(0x467d9b),.9);cyl(plaza,102,115,28,0,14,0,metal,40);cyl(plaza,102,102,18,0,32,0,curvedGlass[0],40);cyl(plaza,112,112,5,0,43,0,roof,40);ring(plaza,110,46,glow(0x4fd7f4,1.25),2.4);ring(plaza,91,48,glow(0x82dfff),1.3);ring(plaza,72,52,glow(0x87dfff),1.1);sign(plaza,'AMIKA','HOMELAB OPERATOR',155,37,0,27,112,0x60ddff);
- for(let i=0;i<3;i++)ring(plaza,100+i*12,393+i*9,new THREE.MeshBasicMaterial({color:0x6bdefb,transparent:true,opacity:.46,depthWrite:false}),1.1);
+ // The projection is anchored by real-looking segmented emitter housings, not floating overhead hoops.
+ const housings=[],emitters=[];for(let i=0;i<12;i++){const a=i*Math.PI/6;housings.push([Math.cos(a)*105,47,Math.sin(a)*105,12,5,8,-a]);emitters.push([Math.cos(a)*105,49.8,Math.sin(a)*105,8,.9,3,-a])}instanced(plaza,sharedBox,metal,housings);instanced(plaza,sharedBox,glow(0x72cce9,.85),emitters);
 
  const steel=new THREE.MeshStandardMaterial({color:0x40515b,metalness:.65,roughness:.39});g.add(new THREE.Mesh(new THREE.TubeGeometry(rail,192,6,8,true),steel));g.add(new THREE.Mesh(new THREE.TubeGeometry(rail,192,1.5,5,true),glow(0x58bbf7,.85)));
  const pillars=[];for(let i=0;i<36;i++){const p=rail.getPointAt(i/36);pillars.push([p.x,p.y/2,p.z,8,p.y,8])}instanced(g,sharedBox,metal,pillars);
